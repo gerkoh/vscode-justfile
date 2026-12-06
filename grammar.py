@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Generates syntaxes/just.tmLanguage.json. Edit this file, not the JSON, then run ./build.sh.
+
+Regexes are Oniguruma (what VS Code's TextMate engine uses). Raw strings keep them readable.
+"""
+import json
+import pathlib
+
+NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
+PATH = rf"{NAME}(?:::{NAME})*"  # module::recipe
+# Line end that is not a backslash continuation: `foo \` carries the item onto the next line.
+# VS Code's engine appends "\n" to each line and `$` also matches after it, so check both spots.
+EOL = r"(?<!\\)(?<!\\\n)$"
+# Zero-width "this line is indented or blank": recipe bodies continue while this holds.
+BODY_WHILE = r"^(?=[ \t]|$)"
+
+# Shebang interpreters -> (embedded scope suffix, grammar to include). Order matters: first match wins.
+SHEBANGS = [
+    ("python", r"python[0-9.]*|pypy[0-9.]*|uv[ \t]+run", "source.python"),
+    ("typescript", r"deno|tsx|ts-node", "source.ts"),
+    ("javascript", r"node(?:js)?|bun|zx", "source.js"),
+    ("ruby", r"ruby", "source.ruby"),
+    ("perl", r"perl", "source.perl"),
+    ("lua", r"lua(?:jit)?", "source.lua"),
+    ("powershell", r"pwsh|powershell", "source.powershell"),
+    ("shell", r"bash|sh|zsh|dash|ksh|ash|fish", "source.shell"),
+]
+# `#!/usr/bin/env -S uv run`, `#!/usr/bin/python3`, `#! /bin/bash` ...
+SHEBANG_PREFIX = r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-\S*[ \t]+)*)?(?:\S*/)?"
+
+
+def inc(*names):
+    return [{"include": n if n.startswith(("#", "source.")) else "#" + n} for n in names]
+
+
+def group(open_, close, name):
+    return {
+        "begin": open_,
+        "end": close,
+        "beginCaptures": {"0": {"name": f"punctuation.section.{name}.begin.just"}},
+        "endCaptures": {"0": {"name": f"punctuation.section.{name}.end.just"}},
+        "patterns": inc("expression"),
+    }
+
+
+def strings():
+    pats = []
+    for q, kind in (("'''", "single.block"), ('"""', "double.block"), ("'", "single"), ('"', "double")):
+        esc = inc("escape") if q.startswith('"') else []
+        # f-strings (1.44+) interpolate {{ }}; x-strings are shell-expanded; both may combine.
+        for prefix, extra in ((r"xf|fx|f", inc("interpolation-or-escape")), (r"x", []), ("", [])):
+            pats.append({
+                "begin": rf"(?<![A-Za-z0-9_-])({prefix})({q})" if prefix else f"({q})",
+                "end": q,
+                "beginCaptures": (
+                    {"1": {"name": "storage.type.string.just"}, "2": {"name": "punctuation.definition.string.begin.just"}}
+                    if prefix else {"1": {"name": "punctuation.definition.string.begin.just"}}
+                ),
+                "endCaptures": {"0": {"name": "punctuation.definition.string.end.just"}},
+                "name": f"string.quoted.{kind}.just" + (".format" if "f" in prefix else ""),
+                "patterns": extra + esc,
+            })
+    for q, kind in (("```", "block"), ("`", "line")):
+        pats.append({
+            "begin": q, "end": q,
+            "beginCaptures": {"0": {"name": "punctuation.definition.string.begin.just"}},
+            "endCaptures": {"0": {"name": "punctuation.definition.string.end.just"}},
+            "name": f"string.interpolated.backtick.{kind}.just",
+        })
+    return {"patterns": pats}
+
+
+def shebang_bodies():
+    rules = []
+    for lang, interp, scope in SHEBANGS:
+        rules.append({
+            "begin": rf"^([ \t]+)({SHEBANG_PREFIX}(?:{interp})(?![A-Za-z0-9_-]).*)$",
+            "while": BODY_WHILE,
+            "beginCaptures": {"2": {"name": "comment.line.shebang.just"}},
+            "contentName": f"meta.embedded.block.{lang}",
+            "patterns": inc(scope),
+        })
+    # Unknown interpreter: no embedded grammar, but still a script body with {{ }} highlighted.
+    rules.append({
+        "begin": r"^([ \t]+)(#!.*)$",
+        "while": BODY_WHILE,
+        "beginCaptures": {"2": {"name": "comment.line.shebang.just"}},
+        "contentName": "meta.embedded.block.other",
+    })
+    return {"patterns": rules}
+
+
+def hash_comment(lookbehind):
+    return {
+        "begin": rf"(?:^|(?<={lookbehind}))(#)(?!!)",
+        "end": "$",
+        "beginCaptures": {"1": {"name": "punctuation.definition.comment.just"}},
+        "name": "comment.line.number-sign.just",
+        "patterns": inc("interpolation-or-escape"),
+    }
+
+
+repo = {
+    "comment": {
+        # Top-level comments start in column 0; indented lines belong to recipe bodies.
+        "match": r"^(#).*$",
+        "name": "comment.line.number-sign.just",
+        "captures": {"1": {"name": "punctuation.definition.comment.just"}},
+    },
+    "comment-inline": {
+        "match": r"(#).*$",
+        "name": "comment.line.number-sign.just",
+        "captures": {"1": {"name": "punctuation.definition.comment.just"}},
+    },
+    "attribute": {
+        # `[private]`, `[group('x'), no-cd]`, `[arg(n, help="h")]`, `[doc: 'x']`, `[a] [b]` on one line.
+        "begin": r"^(\[)|(?<=\])[ \t]*(\[)",
+        "end": r"\]",
+        "beginCaptures": {
+            "1": {"name": "punctuation.definition.attribute.begin.just"},
+            "2": {"name": "punctuation.definition.attribute.begin.just"},
+        },
+        "endCaptures": {"0": {"name": "punctuation.definition.attribute.end.just"}},
+        "name": "meta.attribute.just",
+        "patterns": [
+            {
+                "begin": r"\(",
+                "end": r"\)",
+                "patterns": [
+                    {"match": rf"({NAME})[ \t]*(=)(?!=)",
+                     "captures": {"1": {"name": "variable.parameter.keyword.just"},
+                                  "2": {"name": "keyword.operator.assignment.just"}}},
+                    *inc("expression"),
+                ],
+            },
+            {"match": NAME, "name": "entity.other.attribute-name.just"},
+            {"match": ":", "name": "punctuation.separator.key-value.just"},
+            {"match": ",", "name": "punctuation.separator.comma.just"},
+            *inc("string"),
+        ],
+    },
+    "import": {
+        "begin": r"^(import|mod)(\?)?(?=[ \t])",
+        "end": EOL,
+        "beginCaptures": {
+            "1": {"name": "keyword.control.import.just"},
+            "2": {"name": "keyword.operator.optional.just"},
+        },
+        "patterns": [*inc("comment-inline", "string"), {"match": NAME, "name": "entity.name.namespace.just"}],
+    },
+    "setting": {
+        "begin": rf"^(set)[ \t]+({NAME})",
+        "end": EOL,
+        "beginCaptures": {
+            "1": {"name": "keyword.other.set.just"},
+            "2": {"name": "variable.other.constant.setting.just"},
+        },
+        "patterns": [
+            {"match": ":=", "name": "keyword.operator.assignment.just"},
+            {"match": r"\b(?:true|false)\b", "name": "constant.language.boolean.just"},
+            *inc("expression"),
+        ],
+    },
+    "alias": {
+        "begin": rf"^(alias)[ \t]+({NAME})[ \t]*(:=)",
+        "end": EOL,
+        "beginCaptures": {
+            "1": {"name": "keyword.other.alias.just"},
+            "2": {"name": "entity.name.function.alias.just"},
+            "3": {"name": "keyword.operator.assignment.just"},
+        },
+        "patterns": [*inc("comment-inline"), {"match": PATH, "name": "entity.name.function.just"}],
+    },
+    "unexport": {
+        "match": rf"^(unexport)[ \t]+({NAME})",
+        "captures": {"1": {"name": "storage.modifier.unexport.just"}, "2": {"name": "variable.other.just"}},
+    },
+    "assignment": {
+        # `x := e`, lazy `x = e`, `export x := e`. Multi-line via ( ) { } [ ] or trailing `\`.
+        "begin": rf"^(?:(export)[ \t]+)?({NAME})[ \t]*(:?=)(?!=)",
+        "end": EOL,
+        "beginCaptures": {
+            "1": {"name": "storage.modifier.export.just"},
+            "2": {"name": "variable.other.just"},
+            "3": {"name": "keyword.operator.assignment.just"},
+        },
+        "patterns": inc("expression"),
+    },
+    "recipe-header": {
+        # A name followed (outside strings) by `:` (not `:=`), an opening `(` of a multi-line default,
+        # or a trailing `\` continuation.
+        "begin": (
+            rf"^(@)?({NAME})"
+            r"(?=(?:[^:'\"`#(\\\n]|\\(?!$)|'[^']*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`)*(?::(?!=)|\(|\\$))"
+        ),
+        "end": EOL,
+        "beginCaptures": {
+            "1": {"name": "keyword.operator.quiet.just"},
+            "2": {"name": "entity.name.function.just"},
+        },
+        "patterns": [
+            *inc("string"),
+            {
+                "begin": r":(?!=)",
+                "end": rf"(?={EOL})",
+                "beginCaptures": {"0": {"name": "punctuation.separator.recipe.just"}},
+                "patterns": [
+                    *inc("comment-inline"),
+                    {"match": "&&", "name": "keyword.operator.subsequent.just"},
+                    {
+                        "begin": rf"(\()[ \t]*({PATH})",
+                        "end": r"\)",
+                        "beginCaptures": {
+                            "1": {"name": "punctuation.section.parens.begin.just"},
+                            "2": {"name": "entity.name.function.dependency.just"},
+                        },
+                        "endCaptures": {"0": {"name": "punctuation.section.parens.end.just"}},
+                        "patterns": inc("expression"),
+                    },
+                    {"match": PATH, "name": "entity.name.function.dependency.just"},
+                    {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
+                ],
+            },
+            {"match": r"(=)[ \t]*(" + NAME + r")?",
+             "captures": {"1": {"name": "keyword.operator.default.just"}, "2": {"name": "variable.other.just"}}},
+            {"match": rf"([+*])?[ \t]*(\$)?({NAME})",
+             "captures": {
+                 "1": {"name": "keyword.operator.variadic.just"},
+                 "2": {"name": "keyword.operator.export.just"},
+                 "3": {"name": "variable.parameter.just"},
+             }},
+            group(r"\(", r"\)", "parens"),
+            {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
+        ],
+    },
+    "body-shebang": shebang_bodies(),
+    "body-linewise": {
+        "begin": r"^(?=[ \t]+\S)",
+        "while": BODY_WHILE,
+        "patterns": inc("recipe-line"),
+    },
+    "recipe-line": {
+        # One command line; `\` at the end continues it. Leading `@` (echo toggle) and `-` (ignore errors).
+        "begin": r"^([ \t]+)([@-]*)",
+        "end": EOL,
+        "beginCaptures": {"2": {"name": "keyword.operator.line-prefix.just"}},
+        "contentName": "meta.embedded.block.shell",
+        "patterns": inc("source.shell"),
+    },
+    "expression": {
+        "patterns": [
+            *inc("comment-inline", "string"),
+            {"match": r"\b(?:if|else)\b", "name": "keyword.control.conditional.just"},
+            {"match": r"==|!=|=~|!~|&&|\|\||\+|/|!", "name": "keyword.operator.just"},
+            {"match": rf"\b({NAME})(?=[ \t]*\()", "captures": {"1": {"name": "support.function.just"}}},
+            {"match": rf"\b{NAME}", "name": "variable.other.just"},
+            {"match": ",", "name": "punctuation.separator.comma.just"},
+            {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
+            group(r"\(", r"\)", "parens"),
+            group(r"\{", r"\}", "braces"),
+            group(r"\[", r"\]", "brackets"),
+        ],
+    },
+    "interpolation-guard": {
+        # Embedded grammars have rules that start at the whitespace or word *before* `{{` and run
+        # through it (e.g. bash reads `{{f()}}` as a function definition). The earliest match wins,
+        # so claim that same text first; then `{{` is seen at the start of the next match.
+        "match": r"[ \t]*[^\s()=\"'`{}$]+(?=\{\{)|[ \t]+(?=\{\{)",
+    },
+    "interpolation-or-escape": {
+        "patterns": [
+            {"match": r"\{\{\{\{", "name": "constant.character.escape.interpolation.just"},
+            {
+                "begin": r"\{\{",
+                "end": r"\}\}",
+                "beginCaptures": {"0": {"name": "punctuation.section.interpolation.begin.just"}},
+                "endCaptures": {"0": {"name": "punctuation.section.interpolation.end.just"}},
+                "name": "meta.interpolation.just",
+                "patterns": inc("expression"),
+            },
+        ]
+    },
+    "string": strings(),
+    "escape": {
+        "patterns": [
+            {"match": r'\\[nrt"\\]|\\u\{[0-9A-Fa-f]{1,6}\}|\\$', "name": "constant.character.escape.just"},
+            {"match": r"\\.", "name": "invalid.illegal.escape.just"},
+        ]
+    },
+    "heredoc": {
+        # Recipe bodies are indented, so the terminator is too; the shell grammar expects column 0.
+        "begin": r"(?<!<)(<<-?)(?!<)[ \t]*([\"']?)([A-Za-z_][A-Za-z0-9_]*)\2",
+        "end": r"^[ \t]*(\3)(?=[ \t]*$)",
+        "beginCaptures": {
+            "1": {"name": "keyword.operator.heredoc.just"},
+            "3": {"name": "punctuation.definition.string.heredoc.delimiter.just"},
+        },
+        "endCaptures": {"1": {"name": "punctuation.definition.string.heredoc.delimiter.just"}},
+        "name": "string.unquoted.heredoc.just",
+        "patterns": inc("interpolation-or-escape"),
+    },
+    "hash-comment": hash_comment(r"[ \t;&|(]"),
+    "slash-comment": {
+        "begin": r"(?:^|(?<=[ \t;{}()]))(//)",
+        "end": "$",
+        "beginCaptures": {"1": {"name": "punctuation.definition.comment.just"}},
+        "name": "comment.line.double-slash.just",
+        "patterns": inc("interpolation-or-escape"),
+    },
+}
+
+NOT = "-string -comment -meta.interpolation.just"
+grammar = {
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "Just",
+    "scopeName": "source.just",
+    "patterns": inc(
+        "comment", "attribute", "import", "setting", "alias", "unexport", "assignment",
+        "recipe-header", "body-shebang", "body-linewise", "comment-inline",
+    ),
+    # Injections reach inside the embedded languages' own rules (strings, comments, heredocs),
+    # because just substitutes {{ }} before the shell or interpreter ever sees the text.
+    "injections": {
+        "L:meta.embedded.block -meta.interpolation.just": {"patterns": inc("interpolation-or-escape", "interpolation-guard")},
+        f"L:meta.embedded.block.shell {NOT}": {"patterns": inc("heredoc", "hash-comment")},
+        **{f"L:meta.embedded.block.{l} {NOT}": {"patterns": inc("hash-comment")}
+           for l in ("python", "ruby", "perl", "powershell")},
+        **{f"L:meta.embedded.block.{l} {NOT}": {"patterns": inc("slash-comment")}
+           for l in ("javascript", "typescript")},
+    },
+    "repository": repo,
+}
+
+out = pathlib.Path(__file__).with_name("syntaxes") / "just.tmLanguage.json"
+out.write_text(json.dumps(grammar, indent=2) + "\n")
+print(f"wrote {out}")

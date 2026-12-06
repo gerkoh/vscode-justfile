@@ -1,0 +1,99 @@
+{
+  "name": "justfile-syntax",
+  "displayName": "Justfile Syntax (local)",
+  "description": "Syntax highlighting for just command runner files",
+  "version": "0.3.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "just",
+        "aliases": [
+          "Just",
+          "justfile"
+        ],
+        "filenames": [
+          "justfile",
+          "Justfile",
+          ".justfile",
+          "JUSTFILE"
+        ],
+        "filenamePatterns": [
+          "**/[Jj][Uu][Ss][Tt][Ff][Ii][Ll][Ee]",
+          "**/.[Jj][Uu][Ss][Tt][Ff][Ii][Ll][Ee]"
+        ],
+        "extensions": [
+          ".just",
+          ".justfile"
+        ],
+        "firstLine": "^#!.*\\bjust\\b",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "just",
+        "scopeName": "source.just",
+        "path": "./syntaxes/just.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.shell": "shellscript",
+          "meta.embedded.block.python": "python",
+          "meta.embedded.block.javascript": "javascript",
+          "meta.embedded.block.typescript": "typescript",
+          "meta.embedded.block.ruby": "ruby",
+          "meta.embedded.block.perl": "perl",
+          "meta.embedded.block.lua": "lua",
+          "meta.embedded.block.powershell": "powershell",
+          "meta.interpolation.just": "just"
+        },
+        "tokenTypes": {
+          "meta.interpolation.just": "other"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Justfile",
+      "properties": {
+        "justfile.languageServerForwarding": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send script recipe bodies (shebang, [script]) to installed language servers (e.g. Pylance, Ruff) and show their errors, hovers, completions and definitions in the justfile."
+        },
+        "justfile.ruff": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint Python script recipe bodies with ruff (your PATH ruff, else the Ruff extension's bundled one), using the project's ruff config."
+        },
+        "justfile.ruffPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the ruff executable. Empty: find it on PATH or in the Ruff extension."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "justfile.openEmbeddedScript",
+        "title": "Just: Show Script Recipe as Seen by Its Language Server"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "justfile.openEmbeddedScript",
+          "when": "editorLangId == just"
+        }
+      ]
+    }
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:just"
+  ]
+}
