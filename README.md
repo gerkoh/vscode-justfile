@@ -5,7 +5,8 @@ VS Code syntax highlighting for [just](https://github.com/casey/just) files
 
 - Everything at the top level: comments, `set`, `alias`, `import`/`mod` (incl. `?`), `export`/`unexport`,
   eager `:=` and lazy `=` assignments, attributes with arguments, recipe headers (`@`, `+`/`*`/`$`
-  parameters, defaults, dependencies with arguments, `&&`, `module::recipe`).
+  parameters, defaults, dependencies with arguments, `&&`, `module::recipe`). Recipes named after a
+  keyword (`set x:`, `mod x:`, `export x='a':`) are recipes, as they are to just.
 - Expressions: strings with escapes (invalid escapes flagged), `'''`/`"""` indented strings, backticks,
   `f'…'` format strings and `x'…'` shell-expanded strings, `if`/`else`, operators, function calls, lists.
 - Multi-line items: `\` continuations and `( { [` spanning lines, in headers, parameters and assignments.
@@ -35,9 +36,9 @@ Command: **Just: Show Script Recipe as Seen by Its Language Server**.
 `./test/e2e.sh` runs the end-to-end check in a throwaway VS Code window (opened twice) with your
 Python extensions.
 
-Known limit: a bare `[script]` body (language from `set script-interpreter`) is *coloured* as shell;
-the setting can be anywhere in the file, out of a TextMate grammar's reach. Its language server
-features still follow the setting.
+Known limit: a bare `[script]` body is *coloured* as one shell script, just's default, even when
+`set script-interpreter` names another language; the setting can be anywhere in the file, out of a
+TextMate grammar's reach. Its language server features do follow the setting.
 
 ## Build and install
 
