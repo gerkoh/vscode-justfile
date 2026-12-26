@@ -5,8 +5,8 @@
 const NAME = "[A-Za-z_][A-Za-z0-9_-]*";
 const NOT_RECIPE = new RegExp(`^(?:${NAME}\\s*:?=(?!=)|#|\\[|\\s|$)`);
 const KEYWORD = /^(?:set|alias|import|mod|export|unexport)[\s?]/;
-/** `set x:` and `mod x:` are recipes named after a keyword: they have a `:` that is not `:=`. */
-const hasRecipeColon = (line) => line.replace(/'[^']*'|"(?:\\.|[^"\\])*"|#.*$|:=/g, "").includes(":");
+/** `set x:` and `mod x:` are recipes named after a keyword: their header has a `:` that is not `:=`. */
+const hasRecipeColon = (line) => line.replace(/'[^']*'|"(?:\\.|[^"\\])*"|`[^`]*`|#.*$|:=/g, "").includes(":");
 
 // interpreter -> [language id, shadow file extension]. First match wins.
 const LANGS = [
@@ -37,11 +37,8 @@ function language(cmd) {
   return undefined;
 }
 
-/** Strings in just: '...', "...", ''' ''', """ """ - first list item or plain value. */
-function firstString(text) {
-  const m = /(['"])((?:\\.|(?!\1).)*)\1/.exec(text);
-  return m ? m[2] : undefined;
-}
+/** The strings in a piece of just source ('...' or "..."), in order. */
+const strings = (text) => [...text.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
 
 function parenDepth(line) {
   let depth = 0;
@@ -74,7 +71,7 @@ function parseScripts(lines) {
   let scriptInterpreter = "sh -eu"; // just's default for [script] recipes
   for (const line of lines) {
     const setting = SETTING.exec(line);
-    const items = setting && [...setting[1].matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
+    const items = setting && strings(setting[1]);
     if (items?.length) scriptInterpreter = items.join(" ");
   }
   for (let i = 0; i < lines.length; i++) {
@@ -83,11 +80,13 @@ function parseScripts(lines) {
     if (line.startsWith("[")) { attrs += " " + line; continue; }
     if (/^#/.test(line) || /^\s*$/.test(line)) continue;
     const header = new RegExp(`^@?(${NAME})`).exec(line);
-    if (!header || NOT_RECIPE.test(line) || (KEYWORD.test(line) && !hasRecipeColon(line))) { attrs = ""; continue; }
+    if (!header || NOT_RECIPE.test(line)) { attrs = ""; continue; }
 
     // Header may continue over lines with `\` or open parentheses.
-    let depth = parenDepth(line);
-    while (i + 1 < lines.length && (/\\$/.test(lines[i]) || depth > 0)) depth += parenDepth(lines[++i]);
+    let depth = parenDepth(line), last = i;
+    while (last + 1 < lines.length && (/\\$/.test(lines[last]) || depth > 0)) depth += parenDepth(lines[++last]);
+    if (KEYWORD.test(line) && !hasRecipeColon(lines.slice(i, last + 1).join(" "))) { attrs = ""; continue; }
+    i = last;
 
     let start = i + 1, end = start;
     for (let j = start; j < lines.length && /^(?:[ \t]|$)/.test(lines[j]); j++) if (lines[j].trim()) end = j + 1;
@@ -110,7 +109,8 @@ function parseScripts(lines) {
       if (at < 0) continue; // line-by-line recipe: each line is a separate shell command
       // [script], [script('cmd', 'arg')] or [script: 'cmd']
       const arg = /^script\s*(?:\(([^)]*)\)|:\s*((['"]).*?\3))?/.exec(recipeAttrs.slice(at));
-      cmd = firstString(arg[1] ?? arg[2] ?? "") ?? scriptInterpreter;
+      // The command and its arguments are separate strings: [script('uv', 'run', '--script')].
+      cmd = strings(arg[1] ?? arg[2] ?? "").join(" ") || scriptInterpreter;
     }
     const lang = language(cmd);
     if (!lang) continue;
