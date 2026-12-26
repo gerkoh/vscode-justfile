@@ -7,6 +7,9 @@ import json
 import pathlib
 
 NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
+# Not followed, outside strings and comments, by a recipe colon (`:` but not `:=`): `set x:` and
+# `mod x:` are recipes named after a keyword, not a setting or a module.
+NO_RECIPE_COLON = r"""(?!(?>(?:[^:'\"#\n]|:=|'[^']*'|\"(?:[^\"\\]|\\.)*\")*):)"""
 PATH = rf"{NAME}(?:::{NAME})*"  # module::recipe
 # Line end that is not a backslash continuation: `foo \` carries the item onto the next line.
 # VS Code's engine appends "\n" to each line and `$` also matches after it, so check both spots.
@@ -27,7 +30,7 @@ SHEBANGS = [
 ]
 # `#!/usr/bin/env -S uv run`, `#!/usr/bin/python3`, `#! /bin/bash` ...
 GUARD_CHAR = r"[^\s()=\"'`{}$]"  # what interpolation-guard treats as part of a word
-SHEBANG_PREFIX = r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-\S*[ \t]+)*)?(?:\S*/)?"
+SHEBANG_PREFIX = r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:(?:-\S*|\w+=\S*)[ \t]+)*)?(?:\S*/)?"
 
 
 def inc(*names):
@@ -180,7 +183,7 @@ repo = {
         "patterns": ATTRIBUTE_INNER,
     },
     "import": {
-        "begin": r"^(import|mod)(\?)?(?=[ \t])",
+        "begin": rf"^(import|mod)(\?)?(?=[ \t]){NO_RECIPE_COLON}",
         "end": EOL,
         "beginCaptures": {
             "1": {"name": "keyword.control.import.just"},
@@ -189,7 +192,7 @@ repo = {
         "patterns": [*inc("comment-inline", "string"), {"match": NAME, "name": "entity.name.namespace.just"}],
     },
     "setting": {
-        "begin": rf"^(set)[ \t]+({NAME})",
+        "begin": rf"^(set)[ \t]+({NAME}){NO_RECIPE_COLON}",
         "end": EOL,
         "beginCaptures": {
             "1": {"name": "keyword.other.set.just"},
@@ -212,7 +215,7 @@ repo = {
         "patterns": [*inc("comment-inline"), {"match": PATH, "name": "entity.name.function.just"}],
     },
     "unexport": {
-        "match": rf"^(unexport)[ \t]+({NAME})",
+        "match": rf"^(unexport)[ \t]+({NAME}){NO_RECIPE_COLON}",
         "captures": {"1": {"name": "storage.modifier.unexport.just"}, "2": {"name": "variable.other.just"}},
     },
     "assignment": {
