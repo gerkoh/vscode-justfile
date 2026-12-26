@@ -138,7 +138,8 @@ function runRuff(bin, text, stdinFilename, cwd) {
 
 function ruffDiagnostics(s, results) {
   const out = [];
-  for (const r of results) {
+  for (const r of Array.isArray(results) ? results : []) {
+    if (!r.location || !r.end_location) continue; // not tied to a place in the body
     if (r.code && RUFF_IGNORE.test(r.code)) continue;
     const range = new vscode.Range(
       r.location.row - 1 + s.start, r.location.column - 1,
@@ -157,7 +158,9 @@ function ruffDiagnostics(s, results) {
 /** Publishes at once with what is already known, and again when ruff has answered. */
 function lintPython(doc, key, entry, oldByUri) {
   const cfg = vscode.workspace.getConfiguration("justfile");
-  const py = cfg.get("ruff", true) && doc.uri.scheme === "file" ? entry.scripts.filter((s) => s.lang === "python") : [];
+  // ruff needs a real folder to find the project's configuration from (local, or the remote host's).
+  const onDisk = doc.uri.scheme === "file" || doc.uri.scheme === "vscode-remote";
+  const py = cfg.get("ruff", true) && onDisk ? entry.scripts.filter((s) => s.lang === "python") : [];
   const bin = py.length && ruffPath();
   if (!bin) return publish(key);
   entry.ruffRan = true;
@@ -181,7 +184,10 @@ function lintPython(doc, key, entry, oldByUri) {
     }));
   }
   publish(key);
-  if (jobs.length) Promise.all(jobs).then(() => state.get(key) === entry && publish(key));
+  if (jobs.length) {
+    Promise.all(jobs).then(() => state.get(key) === entry && publish(key))
+      .catch((e) => console.error("justfile: ruff failed", e));
+  }
 }
 
 /** Forget cached ruff answers (its configuration or binary changed) and lint again. */
