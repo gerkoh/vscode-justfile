@@ -59,4 +59,10 @@ assert.strictEqual(interpreter("/usr/bin/python3 -u"), "python3 -u");
 // Keywords are recipe names when the line has a recipe colon.
 const kw = parseScripts(["set x:", "  #!/usr/bin/env python3", "  x = 1", "set shell := ['a:b']", "import 'a:b.just'", "mod foo 'p:q'", "export E := 'a:b'"]);
 assert.deepStrictEqual(kw.map((s) => [s.name, s.lang]), [["set", "python"]]);
+// The interpreter's arguments are part of the command; a backtick value is not a recipe colon.
+const more = parseScripts(["[script('uv', 'run', '--script')]", "a:", "  x = 1", "export X := `echo a:b`", "export y='d':", "  #!/usr/bin/env node", "  1"]);
+assert.deepStrictEqual(more.map((s) => [s.name, s.lang]), [["a", "python"], ["export", "javascript"]]);
+// A keyword-named recipe whose header runs over several lines.
+const cont = parseScripts(["mod x \\", "   y='z':", "  #!/bin/bash", "  true", "export p=(", "  'a'", " ):", "  #!/bin/bash", "  true", "export E := (", "  'q:r'", ")"]);
+assert.deepStrictEqual(cont.map((s) => [s.name, s.start]), [["mod", 2], ["export", 7]]);
 console.log("parse tests passed");
