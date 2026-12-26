@@ -7,9 +7,9 @@ import json
 import pathlib
 
 NAME = r"[A-Za-z_][A-Za-z0-9_-]*"
-# Not followed, outside strings and comments, by a recipe colon (`:` but not `:=`): `set x:` and
-# `mod x:` are recipes named after a keyword, not a setting or a module.
-NO_RECIPE_COLON = r"""(?!(?>(?:[^:'\"#\n]|:=|'[^']*'|\"(?:[^\"\\]|\\.)*\")*):)"""
+# Keywords are also legal recipe names (`set x:`, `mod x \` + continuation), so the keyword rules
+# only match the keyword's own syntax: what may follow a setting, module or unexport name.
+STRING_START = r"""(?:[xf]{1,2})?['\"]"""
 PATH = rf"{NAME}(?:::{NAME})*"  # module::recipe
 # Line end that is not a backslash continuation: `foo \` carries the item onto the next line.
 # VS Code's engine appends "\n" to each line and `$` also matches after it, so check both spots.
@@ -164,15 +164,22 @@ def script_recipes():
     The attribute sits lines above the body, so one rule spans the whole recipe: it starts at the
     attribute's `[`, a nested rule runs through the remaining attributes up to the recipe name, then
     come the rest of the header and the body. It ends at the first unindented line after the body.
-    A bare `[script]` (language from `set script-interpreter`) cannot be resolved here and is
-    coloured line by line as shell.
+    A bare `[script]` takes its language from `set script-interpreter`, which can be anywhere in the
+    file and so cannot be resolved here: it gets just's default, one shell script. An interpreter
+    that is not recognised gets no embedded grammar, like an unknown shebang.
     """
-    rules = []
+    named = r"""[(:][ \t]*['\"](?:[^'\"\s]*/)?"""
+    variants = []
     for lang, interp, scope in SHEBANGS:
         if lang == "python":
             interp += r"""|uv['\"][ \t]*,[ \t]*['\"]run"""  # [script('uv', 'run', '--script')]
+        variants.append((lang, rf"{named}(?:{interp})(?![A-Za-z0-9_-])", inc(scope)))
+    variants.append(("other", r"[(:]", []))
+    variants.append(("shell", r"(?=[\],])", inc("source.shell")))
+    rules = []
+    for lang, after, body in variants:
         rules.append({
-            "begin": rf"""^(\[)(?=[^\n]*?\bscript[ \t]*[(:][ \t]*['\"](?:[^'\"\s]*/)?(?:{interp})(?![A-Za-z0-9_-]))""",
+            "begin": rf"""^(\[)(?=(?:[^'\"\n]|'[^']*'|\"(?:[^\"\\]|\\.)*\")*?(?<![A-Za-z0-9_-])script[ \t]*{after})""",
             "end": r"^(?=\S)",
             "beginCaptures": {"1": {"name": "punctuation.definition.attribute.begin.just"}},
             "patterns": [
@@ -200,7 +207,7 @@ def script_recipes():
                     "begin": r"^(?=[ \t]+\S)",
                     "while": BODY_WHILE,
                     "contentName": f"meta.embedded.block.{lang}",
-                    "patterns": inc(scope),
+                    "patterns": body,
                 },
             ],
         })
@@ -232,16 +239,21 @@ repo = {
         "patterns": ATTRIBUTE_INNER,
     },
     "import": {
-        "begin": rf"^(import|mod)(\?)?(?=[ \t]){NO_RECIPE_COLON}",
+        "begin": (
+            rf"^(?:(import)(\?)?(?=[ \t]+{STRING_START})"
+            rf"|(mod)(\?)?(?=[ \t]+{NAME}[ \t]*(?:$|#|{STRING_START})))"
+        ),
         "end": EOL,
         "beginCaptures": {
             "1": {"name": "keyword.control.import.just"},
             "2": {"name": "keyword.operator.optional.just"},
+            "3": {"name": "keyword.control.import.just"},
+            "4": {"name": "keyword.operator.optional.just"},
         },
         "patterns": [*inc("comment-inline", "string"), {"match": NAME, "name": "entity.name.namespace.just"}],
     },
     "setting": {
-        "begin": rf"^(set)[ \t]+({NAME}){NO_RECIPE_COLON}",
+        "begin": rf"^(set)[ \t]+({NAME})(?=[ \t]*(?::=|#|$))",
         "end": EOL,
         "beginCaptures": {
             "1": {"name": "keyword.other.set.just"},
@@ -264,17 +276,20 @@ repo = {
         "patterns": [*inc("comment-inline"), {"match": PATH, "name": "entity.name.function.just"}],
     },
     "unexport": {
-        "match": rf"^(unexport)[ \t]+({NAME}){NO_RECIPE_COLON}",
+        "match": rf"^(unexport)[ \t]+({NAME})(?=[ \t]*(?:#|$))",
         "captures": {"1": {"name": "storage.modifier.unexport.just"}, "2": {"name": "variable.other.just"}},
     },
     "assignment": {
         # `x := e`, lazy `x = e`, `export x := e`. Multi-line via ( ) { } [ ] or trailing `\`.
-        "begin": rf"^(?:(export)[ \t]+)?({NAME})[ \t]*(:?=)(?!=)",
+        # `export x='a':` is a recipe named export: an exported assignment always uses `:=`.
+        "begin": rf"^(?:(export)[ \t]+({NAME})[ \t]*(:=)|({NAME})[ \t]*(:?=)(?!=))",
         "end": EOL,
         "beginCaptures": {
             "1": {"name": "storage.modifier.export.just"},
             "2": {"name": "variable.other.just"},
             "3": {"name": "keyword.operator.assignment.just"},
+            "4": {"name": "variable.other.just"},
+            "5": {"name": "keyword.operator.assignment.just"},
         },
         "patterns": inc("expression"),
     },
