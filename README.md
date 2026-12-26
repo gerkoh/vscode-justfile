@@ -10,7 +10,8 @@ VS Code syntax highlighting for [just](https://github.com/casey/just) files
   `f'…'` format strings and `x'…'` shell-expanded strings, `if`/`else`, operators, function calls, lists.
 - Multi-line items: `\` continuations and `( { [` spanning lines, in headers, parameters and assignments.
 - Recipe bodies: highlighted as shell, or by shebang as Python (incl. `uv run`), JS, TS (deno/tsx),
-  Ruby, Perl, Lua or PowerShell. `{{ }}` and `{{{{` are recognised everywhere in a body, even inside
+  Ruby, Perl, Lua or PowerShell. `[script('python3')]` and `[script: 'python3']` recipes take the
+  language named in the attribute. `{{ }}` and `{{{{` are recognised everywhere in a body, even inside
   strings, comments and heredocs. Heredocs with indented terminators work. `@`/`-` line prefixes.
 
 ## Language servers for script recipes
@@ -31,10 +32,12 @@ in your repo), and the results are mapped back onto the justfile:
 
 Settings: `justfile.languageServerForwarding`, `justfile.ruff`, `justfile.ruffPath`.
 Command: **Just: Show Script Recipe as Seen by Its Language Server**.
-`./test/e2e.sh` runs the end-to-end check in a throwaway VS Code window with your Python extensions.
+`./test/e2e.sh` runs the end-to-end check in a throwaway VS Code window (opened twice) with your
+Python extensions.
 
-Known limit: `[script('python3')]` bodies are *coloured* as shell (only shebang lines pick the
-language; TextMate grammars can't carry the attribute down to the body).
+Known limit: a bare `[script]` body (language from `set script-interpreter`) is *coloured* as shell;
+the setting can be anywhere in the file, out of a TextMate grammar's reach. Its language server
+features still follow the setting.
 
 ## Build and install
 
