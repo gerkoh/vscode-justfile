@@ -3,7 +3,10 @@
 "use strict";
 
 const NAME = "[A-Za-z_][A-Za-z0-9_-]*";
-const NOT_RECIPE = new RegExp(`^(?:(?:set|alias|import|mod|export|unexport)[\\s?]|${NAME}\\s*:?=(?!=)|#|\\[|\\s|$)`);
+const NOT_RECIPE = new RegExp(`^(?:${NAME}\\s*:?=(?!=)|#|\\[|\\s|$)`);
+const KEYWORD = /^(?:set|alias|import|mod|export|unexport)[\s?]/;
+/** `set x:` and `mod x:` are recipes named after a keyword: they have a `:` that is not `:=`. */
+const hasRecipeColon = (line) => line.replace(/'[^']*'|"(?:\\.|[^"\\])*"|#.*$|:=/g, "").includes(":");
 
 // interpreter -> [language id, shadow file extension]. First match wins.
 const LANGS = [
@@ -61,22 +64,26 @@ function holes(line, lineNo) {
   return out;
 }
 
+const SETTING = /^set\s+script-interpreter\s*:=\s*(.*)$/;
+
 function parseScripts(lines) {
   const scripts = [];
+  const files = new Set();
   let attrs = "";
+  // Settings apply to the whole file wherever they are written, so find this one first.
   let scriptInterpreter = "sh -eu"; // just's default for [script] recipes
+  for (const line of lines) {
+    const setting = SETTING.exec(line);
+    const items = setting && [...setting[1].matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
+    if (items?.length) scriptInterpreter = items.join(" ");
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const setting = /^set\s+script-interpreter\s*:=\s*(.*)$/.exec(line);
-    if (setting) {
-      const items = [...setting[1].matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
-      if (items.length) scriptInterpreter = items.join(" ");
-      continue;
-    }
+    if (SETTING.test(line)) continue;
     if (line.startsWith("[")) { attrs += " " + line; continue; }
     if (/^#/.test(line) || /^\s*$/.test(line)) continue;
     const header = new RegExp(`^@?(${NAME})`).exec(line);
-    if (!header || NOT_RECIPE.test(line)) { attrs = ""; continue; }
+    if (!header || NOT_RECIPE.test(line) || (KEYWORD.test(line) && !hasRecipeColon(line))) { attrs = ""; continue; }
 
     // Header may continue over lines with `\` or open parentheses.
     let depth = parenDepth(line);
@@ -100,16 +107,21 @@ function parseScripts(lines) {
       // Look for the attribute name outside strings, so [doc('a script')] doesn't count.
       const masked = recipeAttrs.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (m) => "\0".repeat(m.length));
       const at = masked.search(/\bscript\b/);
-      const script = at < 0 ? null : /^script\s*(\(([^)]*)\))?/.exec(recipeAttrs.slice(at));
-      if (!script) continue; // line-by-line recipe: each line is a separate shell command
-      cmd = script[1] ? firstString(script[2]) ?? scriptInterpreter : scriptInterpreter;
+      if (at < 0) continue; // line-by-line recipe: each line is a separate shell command
+      // [script], [script('cmd', 'arg')] or [script: 'cmd']
+      const arg = /^script\s*(?:\(([^)]*)\)|:\s*((['"]).*?\3))?/.exec(recipeAttrs.slice(at));
+      cmd = firstString(arg[1] ?? arg[2] ?? "") ?? scriptInterpreter;
     }
     const lang = language(cmd);
     if (!lang) continue;
 
     const indent = Math.min(...body.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
+    // Recipes may share a name ([linux] and [macos] variants); `file` is unique within the justfile.
+    let file = header[1];
+    for (let n = 2; files.has(file); n++) file = `${header[1]}_${n}`;
+    files.add(file);
     scripts.push({
-      name: header[1], ...lang, start, end, indent, shebang,
+      name: header[1], file, ...lang, start, end, indent, shebang,
       holes: body.flatMap((l, k) => holes(l, start + k)),
     });
   }
