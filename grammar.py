@@ -26,6 +26,7 @@ SHEBANGS = [
     ("shell", r"bash|sh|zsh|dash|ksh|ash|fish", "source.shell"),
 ]
 # `#!/usr/bin/env -S uv run`, `#!/usr/bin/python3`, `#! /bin/bash` ...
+GUARD_CHAR = r"[^\s()=\"'`{}$]"  # what interpolation-guard treats as part of a word
 SHEBANG_PREFIX = r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-\S*[ \t]+)*)?(?:\S*/)?"
 
 
@@ -100,6 +101,60 @@ def hash_comment(lookbehind):
     }
 
 
+ATTRIBUTE_INNER = [
+    {
+        "begin": r"\(",
+        "end": r"\)",
+        "patterns": [
+            {"match": rf"({NAME})[ \t]*(=)(?!=)",
+             "captures": {"1": {"name": "variable.parameter.keyword.just"},
+                          "2": {"name": "keyword.operator.assignment.just"}}},
+            *inc("expression"),
+        ],
+    },
+    {"match": NAME, "name": "entity.other.attribute-name.just"},
+    {"match": ":", "name": "punctuation.separator.key-value.just"},
+    {"match": ",", "name": "punctuation.separator.comma.just"},
+    *inc("string"),
+]
+
+HEADER_INNER = [
+    *inc("string"),
+    {
+        "begin": r":(?!=)",
+        "end": rf"(?={EOL})",
+        "beginCaptures": {"0": {"name": "punctuation.separator.recipe.just"}},
+        "patterns": [
+            *inc("comment-inline"),
+            {"match": "&&", "name": "keyword.operator.subsequent.just"},
+            {
+                "begin": rf"(\()[ \t]*({PATH})",
+                "end": r"\)",
+                "beginCaptures": {
+                    "1": {"name": "punctuation.section.parens.begin.just"},
+                    "2": {"name": "entity.name.function.dependency.just"},
+                },
+                "endCaptures": {"0": {"name": "punctuation.section.parens.end.just"}},
+                "patterns": inc("expression"),
+            },
+            {"match": PATH, "name": "entity.name.function.dependency.just"},
+            {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
+        ],
+    },
+    {"match": r"(=)[ \t]*(" + NAME + r")?",
+     "captures": {"1": {"name": "keyword.operator.default.just"}, "2": {"name": "variable.other.just"}}},
+    {"match": rf"([+*])?[ \t]*(\$)?({NAME})",
+     "captures": {
+         "1": {"name": "keyword.operator.variadic.just"},
+         "2": {"name": "keyword.operator.export.just"},
+         "3": {"name": "variable.parameter.just"},
+     }},
+    group(r"\(", r"\)", "parens"),
+    {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
+]
+
+
+
 repo = {
     "comment": {
         # Top-level comments start in column 0; indented lines belong to recipe bodies.
@@ -122,22 +177,7 @@ repo = {
         },
         "endCaptures": {"0": {"name": "punctuation.definition.attribute.end.just"}},
         "name": "meta.attribute.just",
-        "patterns": [
-            {
-                "begin": r"\(",
-                "end": r"\)",
-                "patterns": [
-                    {"match": rf"({NAME})[ \t]*(=)(?!=)",
-                     "captures": {"1": {"name": "variable.parameter.keyword.just"},
-                                  "2": {"name": "keyword.operator.assignment.just"}}},
-                    *inc("expression"),
-                ],
-            },
-            {"match": NAME, "name": "entity.other.attribute-name.just"},
-            {"match": ":", "name": "punctuation.separator.key-value.just"},
-            {"match": ",", "name": "punctuation.separator.comma.just"},
-            *inc("string"),
-        ],
+        "patterns": ATTRIBUTE_INNER,
     },
     "import": {
         "begin": r"^(import|mod)(\?)?(?=[ \t])",
@@ -198,40 +238,7 @@ repo = {
             "1": {"name": "keyword.operator.quiet.just"},
             "2": {"name": "entity.name.function.just"},
         },
-        "patterns": [
-            *inc("string"),
-            {
-                "begin": r":(?!=)",
-                "end": rf"(?={EOL})",
-                "beginCaptures": {"0": {"name": "punctuation.separator.recipe.just"}},
-                "patterns": [
-                    *inc("comment-inline"),
-                    {"match": "&&", "name": "keyword.operator.subsequent.just"},
-                    {
-                        "begin": rf"(\()[ \t]*({PATH})",
-                        "end": r"\)",
-                        "beginCaptures": {
-                            "1": {"name": "punctuation.section.parens.begin.just"},
-                            "2": {"name": "entity.name.function.dependency.just"},
-                        },
-                        "endCaptures": {"0": {"name": "punctuation.section.parens.end.just"}},
-                        "patterns": inc("expression"),
-                    },
-                    {"match": PATH, "name": "entity.name.function.dependency.just"},
-                    {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
-                ],
-            },
-            {"match": r"(=)[ \t]*(" + NAME + r")?",
-             "captures": {"1": {"name": "keyword.operator.default.just"}, "2": {"name": "variable.other.just"}}},
-            {"match": rf"([+*])?[ \t]*(\$)?({NAME})",
-             "captures": {
-                 "1": {"name": "keyword.operator.variadic.just"},
-                 "2": {"name": "keyword.operator.export.just"},
-                 "3": {"name": "variable.parameter.just"},
-             }},
-            group(r"\(", r"\)", "parens"),
-            {"match": r"\\$", "name": "constant.character.escape.line-continuation.just"},
-        ],
+        "patterns": HEADER_INNER,
     },
     "body-shebang": shebang_bodies(),
     "body-linewise": {
@@ -265,7 +272,15 @@ repo = {
         # Embedded grammars have rules that start at the whitespace or word *before* `{{` and run
         # through it (e.g. bash reads `{{f()}}` as a function definition). The earliest match wins,
         # so claim that same text first; then `{{` is seen at the start of the next match.
-        "match": r"[ \t]*[^\s()=\"'`{}$]+(?=\{\{)|[ \t]+(?=\{\{)",
+        #
+        # Written so a failed attempt is cheap: forms of any length may only start at the beginning
+        # of a run of blanks or word characters (lookbehinds), and starts in the middle of a run are
+        # bounded. The plain `[ \t]*WORD+(?=\{\{)` rescans to the end of the run from every position
+        # in it: over a second for one 20,000-character token.
+        "match": (
+            rf"(?:[ \t]{{0,16}}{GUARD_CHAR}{{1,32}}|[ \t]{{1,16}}"
+            rf"|(?:(?<![ \t])[ \t]++)?(?<!{GUARD_CHAR}){GUARD_CHAR}++|(?<![ \t])[ \t]++)(?=\{{\{{)"
+        ),
     },
     "interpolation-or-escape": {
         "patterns": [
