@@ -158,6 +158,55 @@ HEADER_INNER = [
 
 
 
+def script_recipes():
+    """`[script('python3')]` (or `[script: 'python3']`) recipes: the body is one script in that language.
+
+    The attribute sits lines above the body, so one rule spans the whole recipe: it starts at the
+    attribute's `[`, a nested rule runs through the remaining attributes up to the recipe name, then
+    come the rest of the header and the body. It ends at the first unindented line after the body.
+    A bare `[script]` (language from `set script-interpreter`) cannot be resolved here and is
+    coloured line by line as shell.
+    """
+    rules = []
+    for lang, interp, scope in SHEBANGS:
+        if lang == "python":
+            interp += r"""|uv['\"][ \t]*,[ \t]*['\"]run"""  # [script('uv', 'run', '--script')]
+        rules.append({
+            "begin": rf"""^(\[)(?=[^\n]*?\bscript[ \t]*[(:][ \t]*['\"](?:[^'\"\s]*/)?(?:{interp})(?![A-Za-z0-9_-]))""",
+            "end": r"^(?=\S)",
+            "beginCaptures": {"1": {"name": "punctuation.definition.attribute.begin.just"}},
+            "patterns": [
+                {
+                    "begin": r"\G",
+                    "end": rf"^(@)?({NAME})",
+                    "endCaptures": {
+                        "1": {"name": "keyword.operator.quiet.just"},
+                        "2": {"name": "entity.name.function.just"},
+                    },
+                    "patterns": [
+                        {
+                            "begin": r"\G",
+                            "end": r"\]",
+                            "endCaptures": {"0": {"name": "punctuation.definition.attribute.end.just"}},
+                            "name": "meta.attribute.just",
+                            "patterns": ATTRIBUTE_INNER,
+                        },
+                        *inc("attribute", "comment", "comment-inline"),
+                    ],
+                },
+                # Rest of the header: starts right after the recipe name that ended the rule above.
+                {"begin": r"(?<=[A-Za-z0-9_-])(?!$)", "end": EOL, "patterns": HEADER_INNER},
+                {
+                    "begin": r"^(?=[ \t]+\S)",
+                    "while": BODY_WHILE,
+                    "contentName": f"meta.embedded.block.{lang}",
+                    "patterns": inc(scope),
+                },
+            ],
+        })
+    return {"patterns": rules}
+
+
 repo = {
     "comment": {
         # Top-level comments start in column 0; indented lines belong to recipe bodies.
@@ -243,6 +292,7 @@ repo = {
         },
         "patterns": HEADER_INNER,
     },
+    "script-recipe": script_recipes(),
     "body-shebang": shebang_bodies(),
     "body-linewise": {
         "begin": r"^(?=[ \t]+\S)",
@@ -333,7 +383,7 @@ grammar = {
     "name": "Just",
     "scopeName": "source.just",
     "patterns": inc(
-        "comment", "attribute", "import", "setting", "alias", "unexport", "assignment",
+        "comment", "script-recipe", "attribute", "import", "setting", "alias", "unexport", "assignment",
         "recipe-header", "body-shebang", "body-linewise", "comment-inline",
     ),
     # Injections reach inside the embedded languages' own rules (strings, comments, heredocs),
