@@ -25,10 +25,32 @@ lw:
 sb:
   #!/usr/bin/env python3
   shebang_missing
+
+[linux]
+dup:
+  #!/usr/bin/env python3
+  dup_total = 1
+  print(dup_total)
+  dup_linux_missing
+
+[macos]
+dup:
+  #!/usr/bin/env python3
+  dup_other = 2
+  print(dup_other)
+  dup_macos_missing
 JUST
-E2E_OUT="$tmp/out.json" E2E_EXPECT_PYLANCE="${E2E_EXPECT_PYLANCE:-}" "$app/Contents/MacOS/Code" --user-data-dir="$tmp/ud" --extensions-dir="$tmp/ext" \
-  --extensionDevelopmentPath="$here" --extensionTestsPath="$here/test/e2e/index.js" \
-  --disable-workspace-trust --skip-welcome --skip-release-notes "$tmp/ws" >"$tmp/log" 2>&1 || true
-[[ -f "$tmp/out.json" ]] || { echo "no result; VS Code log:"; tail -30 "$tmp/log"; exit 1; }
-cat "$tmp/out.json"
-! grep -q '"ok": false\|"error"' "$tmp/out.json"
+run() {
+  rm -f "$tmp/out.json"
+  E2E_OUT="$tmp/out.json" E2E_PLANT="$tmp/stale" E2E_STALE="$1" E2E_EXPECT_PYLANCE="${E2E_EXPECT_PYLANCE:-}" "$app/Contents/MacOS/Code" --user-data-dir="$tmp/ud" --extensions-dir="$tmp/ext" \
+    --extensionDevelopmentPath="$here" --extensionTestsPath="$here/test/e2e/index.js" \
+    --disable-workspace-trust --skip-welcome --skip-release-notes "$tmp/ws" >"$tmp/log" 2>&1 || true
+  [[ -f "$tmp/out.json" ]] || { echo "no result; VS Code log:"; tail -30 "$tmp/log"; exit 1; }
+  cat "$tmp/out.json"
+  ! grep -q '"ok": false\|"error"' "$tmp/out.json"
+}
+cp "$tmp/ws/justfile" "$tmp/justfile.orig"
+run ""
+# Second window on the same workspace: the file planted by the first run must be cleaned up.
+cp "$tmp/justfile.orig" "$tmp/ws/justfile"
+run "$(cat "$tmp/stale")"

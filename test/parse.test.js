@@ -27,9 +27,27 @@ sh:
 unk:
   #!/usr/bin/env Rscript
   x
-x := 'a'`;
+x := 'a'
+[linux]
+sh:
+  #!/bin/sh
+  echo linux
+[script: 'python3']
+colon:
+  print(1)
+[script]
+late:
+  x = 1`;
+// Settings count wherever they are, including after the recipes that use them.
+const late = parseScripts(["[script]", "a:", "  x = 1", "set script-interpreter := ['python3']"]);
+assert.deepStrictEqual(late.map((s) => s.lang), ["python"]);
 const got = Object.fromEntries(parseScripts(src.split("\n")).map((s) => [s.name, s]));
-assert.deepStrictEqual(Object.keys(got), ["py", "uvs", "sb", "js", "sh"]);
+const all = parseScripts(src.split("\n"));
+assert.deepStrictEqual(all.map((s) => s.name), ["py", "uvs", "sb", "js", "sh", "sh", "colon", "late"]);
+// Same-named recipes get distinct shadow files.
+assert.deepStrictEqual(all.filter((s) => s.name === "sh").map((s) => s.file), ["sh", "sh_2"]);
+assert.strictEqual(got.colon.lang, "python");
+assert.strictEqual(got.late.lang, "python");
 assert.deepStrictEqual([got.py.lang, got.py.start, got.py.end, got.py.indent], ["python", 7, 9, 2]);
 assert.deepStrictEqual(got.py.holes, [{ line: 8, start: 9, end: 14 }, { line: 8, start: 17, end: 22 }]);
 assert.strictEqual(got.uvs.lang, "python");
@@ -38,4 +56,7 @@ assert.strictEqual(got.js.lang, "javascript");
 assert.strictEqual(got.sh.lang, "shellscript");
 assert.strictEqual(interpreter("/usr/bin/env -S FOO=1 uv run --script"), "uv run --script");
 assert.strictEqual(interpreter("/usr/bin/python3 -u"), "python3 -u");
+// Keywords are recipe names when the line has a recipe colon.
+const kw = parseScripts(["set x:", "  #!/usr/bin/env python3", "  x = 1", "set shell := ['a:b']", "import 'a:b.just'", "mod foo 'p:q'", "export E := 'a:b'"]);
+assert.deepStrictEqual(kw.map((s) => [s.name, s.lang]), [["set", "python"]]);
 console.log("parse tests passed");
