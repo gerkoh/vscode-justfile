@@ -18,6 +18,8 @@ python3 grammar.py
 ./test/run.sh
 node test/parse.test.js 2>/dev/null || ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Code" test/parse.test.js
 
+engine=$(sed -n 's/.*"vscode": *"\([^"]*\)".*/\1/p' package.json | head -1)
+desc=$(sed -n 's/.*"description": *"\([^"]*\)".*/\1/p' package.json | head -1)
 ver=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json | head -1)
 out="justfile-syntax-$ver.vsix"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -29,10 +31,10 @@ cat > "$tmp/extension.vsixmanifest" <<XML
   <Metadata>
     <Identity Language="en-US" Id="justfile-syntax" Version="$ver" Publisher="local"/>
     <DisplayName>Justfile Syntax (local)</DisplayName>
-    <Description xml:space="preserve">Syntax highlighting for justfiles</Description>
+    <Description xml:space="preserve">$desc</Description>
     <Categories>Programming Languages</Categories>
     <Properties>
-      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.60.0"/>
+      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$engine"/>
     </Properties>
   </Metadata>
   <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
